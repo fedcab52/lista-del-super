@@ -130,6 +130,16 @@
       border: 1px solid #ddd; color: #555;
       cursor: pointer;
     }
+    .btn-whatsapp {
+      width: 100%; padding: 12px;
+      font-size: 15px; font-weight: 600;
+      border-radius: 10px;
+      background: #25D366; color: #fff;
+      border: none; cursor: pointer;
+      margin-bottom: 12px;
+    }
+    .btn-whatsapp:active { opacity: 0.85; }
+
     .btn-danger {
       width: 100%; padding: 11px;
       font-size: 13px; border-radius: 10px;
@@ -333,6 +343,8 @@
         </div>
         <button class="btn-primary" onclick="addItem()">+ Agregar a la lista</button>
       </div>
+
+      <button class="btn-whatsapp" id="share-btn" onclick="shareWhatsApp()" style="display:none;">📤 Compartir lista por WhatsApp</button>
 
       <div class="list-container" id="item-list"></div>
     </div>
@@ -613,7 +625,7 @@ function renderItems() {
   const el = document.getElementById('item-list');
   if (!items.length) {
     el.innerHTML = '<div class="empty"><div class="empty-icon">🛒</div>Tu lista está vacía.<br>Agregá productos arriba.</div>';
-    updateProgress(); updateBudgetBar(); return;
+    updateProgress(); updateBudgetBar(); updateShareBtn(); return;
   }
   let acc = 0;
   el.innerHTML = items.map(item => {
@@ -644,7 +656,48 @@ function renderItems() {
       <button class="del-btn" onclick="deleteItem(${item.id})">×</button>
     </div>`;
   }).join('');
-  updateProgress(); updateBudgetBar();
+  updateProgress(); updateBudgetBar(); updateShareBtn();
+}
+
+/* ======== COMPARTIR POR WHATSAPP ======== */
+function buildShareText() {
+  const lines = ['🛒 *Lista del Super*'];
+  const groups = {};
+  items.forEach(item => {
+    const cat = item.cat || 'Otros';
+    (groups[cat] = groups[cat] || []).push(item);
+  });
+  Object.entries(groups).forEach(([cat, list]) => {
+    lines.push('', `*${cat}*`);
+    list.forEach(item => {
+      const { total } = calcItemTotal(item);
+      const promo = getPromo(item.promoId);
+      let line = `${item.done ? '✅' : '▫️'} ${item.name} (${item.qty} ${item.unit})`;
+      if (total > 0) line += ` · $${fmt(total)}`;
+      if (promo) line += ` · 🏷️ ${promoLabel(promo)}`;
+      lines.push(line);
+    });
+  });
+  const total = getTotalFinal();
+  if (total > 0) lines.push('', `*Total estimado: $${fmt(total)}*`);
+  if (budget !== null) lines.push(`Presupuesto: $${fmt(budget)}`);
+  return lines.join('\n');
+}
+
+function shareWhatsApp() {
+  if (!items.length) { alert('La lista está vacía'); return; }
+  const text = buildShareText();
+  // Dentro de la app Android: abre WhatsApp con el intent nativo de compartir
+  if (window.AndroidShare && typeof window.AndroidShare.shareText === 'function') {
+    window.AndroidShare.shareText(text);
+    return;
+  }
+  // En un navegador: link de wa.me
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+}
+
+function updateShareBtn() {
+  document.getElementById('share-btn').style.display = items.length ? 'block' : 'none';
 }
 
 function updateProgress() {
