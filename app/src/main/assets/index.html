@@ -247,9 +247,51 @@
     }
     .empty-icon { font-size: 40px; margin-bottom: 12px; }
 
+    /* SNACKBAR */
+    .snackbar {
+      position: fixed; left: 50%; bottom: 16px;
+      transform: translate(-50%, 20px);
+      width: calc(100% - 32px); max-width: 448px;
+      background: #1a1a1a; color: #fff;
+      border-radius: 10px; padding: 12px 14px;
+      display: flex; align-items: center; gap: 12px;
+      font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s; z-index: 300;
+    }
+    .snackbar.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+    .snackbar-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .snackbar-action {
+      background: transparent; border: none; color: #5DCAA5;
+      font-size: 14px; font-weight: 700; cursor: pointer;
+      padding: 4px 6px; text-transform: uppercase; letter-spacing: 0.3px;
+    }
+    .snackbar-action[hidden] { display: none; }
+
+    /* DIALOG */
+    .dialog-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px; z-index: 400;
+      opacity: 0; pointer-events: none; transition: opacity 0.15s;
+    }
+    .dialog-overlay.show { opacity: 1; pointer-events: auto; }
+    .dialog {
+      background: #fff; border-radius: 14px; padding: 20px;
+      width: 100%; max-width: 360px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+    }
+    .dialog h2 { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+    .dialog p { font-size: 14px; color: #555; line-height: 1.5; margin-bottom: 18px; }
+    .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .dialog-actions button { padding: 10px 16px; font-size: 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .dialog-cancel { background: transparent; border: 1px solid #ddd; color: #555; }
+    .dialog-ok { background: #E24B4A; border: 1px solid #E24B4A; color: #fff; }
+
     /* BOTTOM SAFE AREA */
     @supports (padding-bottom: env(safe-area-inset-bottom)) {
       .content { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+      .snackbar { bottom: calc(16px + env(safe-area-inset-bottom)); }
     }
   </style>
 </head>
@@ -389,6 +431,22 @@
   </div><!-- end content -->
 </div><!-- end app -->
 
+<div class="snackbar" id="snackbar" role="status" aria-live="polite">
+  <span class="snackbar-msg" id="snackbar-msg"></span>
+  <button class="snackbar-action" id="snackbar-action" hidden>Deshacer</button>
+</div>
+
+<div class="dialog-overlay" id="dialog-overlay">
+  <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-msg">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-msg"></p>
+    <div class="dialog-actions">
+      <button class="dialog-cancel" id="dialog-cancel">Cancelar</button>
+      <button class="dialog-ok" id="dialog-ok">Aceptar</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const STORAGE_KEY = 'superapp_data_v1';
 let items = [], promos = [], budget = null;
@@ -443,8 +501,9 @@ function updateLastSavedLabel() {
   if (el) el.textContent = `La lista se guarda automáticamente. Último guardado: ${h}:${m}`;
 }
 
-function nuevaCompra() {
-  if (!confirm('¿Iniciás una nueva compra? Se borra la lista actual pero se mantienen las promos.')) return;
+async function nuevaCompra() {
+  if (!await confirmDialog('¿Nueva compra?', 'Se borra la lista actual y el presupuesto, pero se mantienen las promos.', 'Empezar')) return;
+  hideSnackbar();
   items = []; idCounter = 1; budget = null;
   document.getElementById('budget-input').value = '';
   document.getElementById('budget-bar-section').style.display = 'none';
@@ -452,8 +511,9 @@ function nuevaCompra() {
   saveData(); renderItems(); showTab('lista');
 }
 
-function resetearTodo() {
-  if (!confirm('¿Seguro? Se borra todo: lista, promos y presupuesto. No se puede deshacer.')) return;
+async function resetearTodo() {
+  if (!await confirmDialog('¿Borrar todo?', 'Se borra todo: lista, promos y presupuesto. No se puede deshacer.', 'Borrar todo')) return;
+  hideSnackbar();
   items = []; promos = []; budget = null; idCounter = 1; promoCounter = 1;
   document.getElementById('budget-input').value = '';
   document.getElementById('budget-bar-section').style.display = 'none';
@@ -463,6 +523,66 @@ function resetearTodo() {
 }
 
 /* ======== HELPERS ======== */
+// Escapa texto ingresado por el usuario antes de meterlo en HTML.
+function esc(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/* ======== AVISOS Y DIÁLOGOS ======== */
+let snackTimer = null, snackAction = null;
+function showSnackbar(msg, actionLabel, onAction, ms) {
+  const bar = document.getElementById('snackbar');
+  const btn = document.getElementById('snackbar-action');
+  document.getElementById('snackbar-msg').textContent = msg;
+  snackAction = onAction || null;
+  btn.hidden = !onAction;
+  if (onAction) btn.textContent = actionLabel || 'Deshacer';
+  bar.classList.add('show');
+  clearTimeout(snackTimer);
+  snackTimer = setTimeout(hideSnackbar, ms || (onAction ? 6000 : 2500));
+}
+function hideSnackbar() {
+  clearTimeout(snackTimer);
+  snackAction = null;
+  document.getElementById('snackbar').classList.remove('show');
+}
+document.getElementById('snackbar-action').addEventListener('click', () => {
+  const fn = snackAction;
+  hideSnackbar();
+  if (fn) fn();
+});
+
+function notify(msg, focusId) {
+  showSnackbar(msg);
+  if (focusId) document.getElementById(focusId).focus();
+}
+
+let dialogResolve = null;
+function confirmDialog(title, msg, okLabel) {
+  document.getElementById('dialog-title').textContent = title;
+  document.getElementById('dialog-msg').textContent = msg;
+  document.getElementById('dialog-ok').textContent = okLabel || 'Aceptar';
+  document.getElementById('dialog-overlay').classList.add('show');
+  document.getElementById('dialog-cancel').focus();
+  return new Promise(resolve => { dialogResolve = resolve; });
+}
+function closeDialog(result) {
+  document.getElementById('dialog-overlay').classList.remove('show');
+  const fn = dialogResolve;
+  dialogResolve = null;
+  if (fn) fn(result);
+}
+document.getElementById('dialog-ok').addEventListener('click', () => closeDialog(true));
+document.getElementById('dialog-cancel').addEventListener('click', () => closeDialog(false));
+document.getElementById('dialog-overlay').addEventListener('click', e => {
+  if (e.target.id === 'dialog-overlay') closeDialog(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && dialogResolve) closeDialog(false);
+});
+
 function fmt(n) {
   return parseFloat(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -506,7 +626,7 @@ function promoDesc(p) {
 function buildPromoOptions(selectedId) {
   let opts = '<option value="">Sin promoción</option>';
   promos.forEach(p => {
-    opts += `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${p.name} (${promoLabel(p)})</option>`;
+    opts += `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.name)} (${esc(promoLabel(p))})</option>`;
   });
   return opts;
 }
@@ -526,7 +646,7 @@ function getTotalFinal() { return items.reduce((acc, item) => acc + calcItemTota
 
 function setBudget() {
   const v = parseFloat(document.getElementById('budget-input').value);
-  if (isNaN(v) || v <= 0) { alert('Ingresá un monto válido'); return; }
+  if (isNaN(v) || v <= 0) { notify('Ingresá un monto válido', 'budget-input'); return; }
   budget = v;
   document.getElementById('budget-bar-section').style.display = 'block';
   scheduleSave(); updateBudgetBar(); renderItems();
@@ -581,7 +701,7 @@ function addItem() {
   const unit = document.getElementById('new-unit').value;
   const cat = document.getElementById('new-cat').value;
   const promoId = parseInt(document.getElementById('new-promo').value) || null;
-  if (!name) { alert('Ingresá el nombre del producto'); return; }
+  if (!name) { notify('Ingresá el nombre del producto', 'new-name'); return; }
   items.push({ id: idCounter++, name, qty, unit, cat, promoId, price: '', done: false });
   document.getElementById('new-name').value = '';
   document.getElementById('new-qty').value = '1';
@@ -604,9 +724,15 @@ function setItemPromo(id, val) {
   if (item) { item.promoId = parseInt(val) || null; scheduleSave(); renderItems(); }
 }
 function deleteItem(id) {
-  if (!confirm('¿Eliminás este producto?')) return;
-  items = items.filter(i => i.id !== id);
+  const idx = items.findIndex(i => i.id === id);
+  if (idx < 0) return;
+  const [removed] = items.splice(idx, 1);
   scheduleSave(); renderItems();
+  showSnackbar(`Se eliminó "${removed.name}"`, 'Deshacer', () => {
+    if (items.some(i => i.id === removed.id)) return;
+    items.splice(Math.min(idx, items.length), 0, removed);
+    scheduleSave(); renderItems();
+  });
 }
 
 function renderItems() {
@@ -624,18 +750,18 @@ function renderItems() {
     return `<div class="item-card ${item.done ? 'done' : ''} ${isOver ? 'over-budget' : ''}">
       <button class="check-btn ${item.done ? 'checked' : ''}" onclick="toggleDone(${item.id})">${item.done ? '✓' : ''}</button>
       <div class="item-info">
-        <div class="item-name">${item.name}</div>
-        <div class="item-meta">${item.qty} ${item.unit}${item.cat ? ' · ' + item.cat : ''}</div>
+        <div class="item-name">${esc(item.name)}</div>
+        <div class="item-meta">${esc(item.qty)} ${esc(item.unit)}${item.cat ? ' · ' + esc(item.cat) : ''}</div>
         <select class="promo-select-mini" id="promo-sel-${item.id}" onchange="setItemPromo(${item.id}, this.value)">
           ${buildPromoOptions(item.promoId)}
         </select>
-        ${promo ? `<div class="item-promo">🏷️ ${promo.name} · ${promoLabel(promo)}</div>` : ''}
+        ${promo ? `<div class="item-promo">🏷️ ${esc(promo.name)} · ${esc(promoLabel(promo))}</div>` : ''}
         ${isOver ? `<div class="item-warn">⚠️ Supera el presupuesto</div>` : ''}
       </div>
       <div class="item-price-area">
         <div class="price-input-wrap">
           <span class="price-sym">$</span>
-          <input type="number" class="price-in" min="0" placeholder="precio" value="${item.price}" onchange="setPrice(${item.id}, this.value)" inputmode="decimal" />
+          <input type="number" class="price-in" min="0" placeholder="precio" value="${esc(item.price)}" onchange="setPrice(${item.id}, this.value)" inputmode="decimal" />
         </div>
         ${discount > 0 ? `<div class="item-strike">$${fmt(subtotal)}</div>` : ''}
         ${total > 0 ? `<div class="item-total">$${fmt(total)}</div>` : ''}
@@ -660,7 +786,7 @@ function addPromo() {
   const name = document.getElementById('promo-name').value.trim();
   const type = document.getElementById('promo-type').value;
   const val = parseFloat(document.getElementById('promo-val').value) || 0;
-  if (!name) { alert('Ingresá un nombre para la promo'); return; }
+  if (!name) { notify('Ingresá un nombre para la promo', 'promo-name'); return; }
   promos.push({ id: promoCounter++, name, type, val });
   document.getElementById('promo-name').value = '';
   document.getElementById('promo-val').value = '';
@@ -668,10 +794,18 @@ function addPromo() {
 }
 
 function deletePromo(id) {
-  if (!confirm('¿Eliminás esta promoción?')) return;
-  promos = promos.filter(p => p.id !== id);
+  const idx = promos.findIndex(p => p.id === id);
+  if (idx < 0) return;
+  const [removed] = promos.splice(idx, 1);
+  const affected = items.filter(item => item.promoId === id).map(item => item.id);
   items.forEach(item => { if (item.promoId === id) item.promoId = null; });
   scheduleSave(); renderPromos(); refreshAllPromoSelects(); renderItems();
+  showSnackbar(`Se eliminó la promo "${removed.name}"`, 'Deshacer', () => {
+    if (promos.some(p => p.id === removed.id)) return;
+    promos.splice(Math.min(idx, promos.length), 0, removed);
+    items.forEach(item => { if (affected.includes(item.id) && item.promoId === null) item.promoId = removed.id; });
+    scheduleSave(); renderPromos(); refreshAllPromoSelects(); renderItems();
+  });
 }
 
 function renderPromos() {
@@ -683,10 +817,10 @@ function renderPromos() {
   el.innerHTML = promos.map(p => `
     <div class="promo-card">
       <div style="flex:1;min-width:0;">
-        <div class="promo-name">${p.name}</div>
-        <div class="promo-desc">${promoDesc(p)}</div>
+        <div class="promo-name">${esc(p.name)}</div>
+        <div class="promo-desc">${esc(promoDesc(p))}</div>
       </div>
-      <span class="promo-badge">${promoLabel(p)}</span>
+      <span class="promo-badge">${esc(promoLabel(p))}</span>
       <button class="promo-del" onclick="deletePromo(${p.id})">×</button>
     </div>`).join('');
 }
@@ -740,14 +874,14 @@ function renderResumen() {
   let catHTML = Object.keys(catMap).length
     ? '<div style="margin-top:10px;"><div style="font-size:12px;font-weight:600;color:#888;margin-bottom:6px;">Por categoría</div>' +
       Object.entries(catMap).map(([cat, val]) =>
-        `<div class="summary-row"><span class="s-label">${cat}</span><span class="s-val">$${fmt(val)}</span></div>`
+        `<div class="summary-row"><span class="s-label">${esc(cat)}</span><span class="s-val">$${fmt(val)}</span></div>`
       ).join('') + '</div>'
     : '';
 
   let promoHTML = Object.keys(promoMap).length
     ? '<div style="margin-top:10px;"><div style="font-size:12px;font-weight:600;color:#0F6E56;margin-bottom:6px;">Ahorro por promo</div>' +
       Object.entries(promoMap).map(([name, val]) =>
-        `<div class="summary-row"><span style="color:#0F6E56;">${name}</span><span style="color:#0F6E56;font-weight:600;">-$${fmt(val)}</span></div>`
+        `<div class="summary-row"><span style="color:#0F6E56;">${esc(name)}</span><span style="color:#0F6E56;font-weight:600;">-$${fmt(val)}</span></div>`
       ).join('') + '</div>'
     : '';
 
