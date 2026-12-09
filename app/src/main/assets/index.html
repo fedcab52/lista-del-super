@@ -811,7 +811,7 @@ function buildShareText() {
 }
 
 function shareWhatsApp() {
-  if (!items.length) { alert('La lista está vacía'); return; }
+  if (!items.length) { notify('La lista está vacía'); return; }
   const text = buildShareText();
   // Dentro de la app Android: abre WhatsApp con el intent nativo de compartir
   if (window.AndroidShare && typeof window.AndroidShare.shareText === 'function') {
